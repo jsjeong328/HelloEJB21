@@ -1,0 +1,123 @@
+plugins {
+    id 'java'
+    id 'war'
+}
+
+group = 'com.jeus'
+version = '1.0'
+
+repositories {
+    mavenCentral()
+}
+
+// JDK 8 고정 설정
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+/*
+ * 1. 소스셋 정의
+ * 각 결과물에 들어갈 소스 코드의 범위를 정확하게 지정합니다.
+ */
+sourceSets {
+    // EJB 2 소스
+    e2 { java { srcDirs = ['src/main/java']; include 'com/jeus/ejb2/**' } }
+    // EJB 3 소스
+    e3 { java { srcDirs = ['src/main/java']; include 'com/jeus/ejb3/**' } }
+    // Servlet (EJB 2 호출용)
+    s2 { java { srcDirs = ['src/main/java']; include 'com/jeus/servlet/HelloServlet2.java' } }
+    // Servlet (EJB 3 호출용)
+    s3 { java { srcDirs = ['src/main/java']; include 'com/jeus/servlet/HelloServlet3.java' } }
+}
+
+/*
+ * 2. 의존성 설정
+ * JDK 8 환경이므로 javax 네임스페이스 API만 사용합니다.
+ */
+dependencies {
+    // 공통 Java EE 8 API (javax)
+    def javaxApi = [
+            'jakarta.servlet:jakarta.servlet-api:6.1.0',
+            'jakarta.ejb:jakarta.ejb-api:4.0.1'
+    ]
+
+    // 모든 소스셋에 공통 API 주입
+    sourceSets.all { ss ->
+        javaxApi.each { api ->
+            add(ss.getCompileOnlyConfigurationName(), api)
+        }
+    }
+
+    // Servlet 소스셋이 EJB 클래스를 참조할 수 있도록 설정
+    add("s2CompileOnly", sourceSets.e2.output)
+    add("s3CompileOnly", sourceSets.e3.output)
+}
+
+/*
+ * 3. EJB JAR 생성 태스크
+ */
+tasks.register('e2Jar', Jar) {
+    archiveFileName = "e2.jar"
+    from sourceSets.e2.output
+    // EJB 2.x 설정 파일 포함
+    into('META-INF') {
+        from 'src/main/resources/ejb2'
+        include '*.xml'
+    }
+}
+
+tasks.register('e3Jar', Jar) {
+    archiveFileName = "e3.jar"
+    from sourceSets.e3.output
+    // EJB 3는 어노테이션 기반이므로 별도 XML이 없다면 비워둠
+}
+
+tasks.register('s2War', War) {
+    archiveFileName = "s2.war"
+
+    into('WEB-INF/classes') {
+        from sourceSets.s2.output
+        // [추가] s2가 참조하는 e2의 인터페이스/클래스들을 WAR에 포함시킴
+        from sourceSets.e2.output
+    }
+
+    webXml = file('src/main/webapp/WEB-INF/s2/web.xml')
+    rootSpec.exclude 'WEB-INF/s2/**'
+    rootSpec.exclude 'WEB-INF/s3/**'
+
+    classpath = sourceSets.s2.runtimeClasspath.filter { false }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.register('s3War', War) {
+    archiveFileName = "s3.war"
+
+    into('WEB-INF/classes') {
+        from sourceSets.s3.output
+        // [추가] s3가 참조하는 e3의 인터페이스/클래스들을 WAR에 포함시킴
+        from sourceSets.e3.output
+    }
+
+    webXml = file('src/main/webapp/WEB-INF/s3/web.xml')
+    rootSpec.exclude 'WEB-INF/s2/**'
+    rootSpec.exclude 'WEB-INF/s3/**'
+
+    classpath = sourceSets.s3.runtimeClasspath.filter { false }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+/*
+ * 5. 일괄 처리 태스크 (IntelliJ Run Anything용)
+ */
+tasks.register('jarAll') { dependsOn 'e2Jar', 'e3Jar' }
+tasks.register('warAll') { dependsOn 's2War', 's3War' }
+
+// 기존 기본 태스크 연결
+tasks.named('jar') { dependsOn 'jarAll'; enabled = false }
+tasks.named('war') { dependsOn 'warAll'; enabled = false }
+
+tasks.named('build') {
+    dependsOn 'jarAll', 'warAll'
+}
